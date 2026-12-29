@@ -845,8 +845,8 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 1a379f34d4f4f2e408d34f14bfb753ce, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: 
+  m_Name:
+  m_EditorClassIdentifier:
 --- !u!1 &477624493
 GameObject:
   m_ObjectHideFlags: 0
@@ -1079,6 +1079,7 @@ GameObject:
   - component: {fileID: 745937857}
   - component: {fileID: 745937856}
   - component: {fileID: 745937859}
+  - component: {fileID: 745937860}
   m_Layer: 0
   m_Name: Main
   m_TagString: Untagged
@@ -1177,6 +1178,25 @@ MonoBehaviour:
   robotGhostScale: 0.25
   robotGhostAlpha: 0.75
   robotGhostRotationOffsetEuler: {x: -90, y: 0, z: 0}
+--- !u!114 &745937860
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 745937853}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4d31d4f3e13f4ca7bf7ac99da5c4f6c1, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  port: 10007
+  renderOnStart: 1
+  linkRadius: 0.025
+  jointRadius: 0.035
+  linkColor: {r: 0.1, g: 0.55, b: 1, a: 0.9}
+  jointColor: {r: 0.95, g: 0.75, b: 0.15, a: 1}
+  renderRoot: {fileID: 0}
 --- !u!114 &745937859
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -6790,3 +6810,4 @@ SceneRoots:
   - {fileID: 745937854}
   - {fileID: 1119365815}
   - {fileID: 1788908274}
+
