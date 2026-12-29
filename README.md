@@ -63,8 +63,14 @@ If you want to modify the code or the default paramaters (e.g. workstation IP an
 # Text Tutorial
 Please refer to the [user guide](Docs/User_Guide.md) for detailed guidance on how to use TactAR for teleoperation.
 
+# ARISE simulation
+The `simulation` branch includes a pure simulation viewer. See
+[`Docs/Simulation.md`](Docs/Simulation.md) for the UDP state packet, host
+startup command, and Unity scene setup.
+
 # Video Tutorial
 Please refer to the [video tutorial](https://youtube.com/playlist?list=PLwrbMgBYHlQVNC91lPlLiaZPV95Ozu_jW&feature=shared) for a step-by-step guide on how to use TactAR.
+
 
 
 
