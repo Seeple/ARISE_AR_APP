@@ -42,6 +42,9 @@ public class ChunkVisualizer : MonoBehaviour
     private JsonSerializer serializer = new JsonSerializer();
     
     private TrajectoryData currentTrajectoryData;
+    private TrajectoryData pending;
+    private Rizon4Scene renderedScene;
+    private volatile bool stopping;
     
     private GameObject trajectoryContainer;
     private List<GameObject> pointObjects = new List<GameObject>();
@@ -115,6 +118,12 @@ public class ChunkVisualizer : MonoBehaviour
 
     void Update()
     {
+        var next = Interlocked.Exchange(ref pending, null);
+        if (next != null || renderedScene != Rizon4Scene.Active)
+        {
+            if (next != null) currentTrajectoryData = next;
+            UpdateTrajectoryVisualization();
+        }
         UpdateGhostGripperJawWidth();
     }
     
@@ -125,12 +134,12 @@ public class ChunkVisualizer : MonoBehaviour
         
         if (Calibration.instance != null)
         {
-            trajectoryContainer.transform.SetParent(Calibration.instance.transform);
+            trajectoryContainer.transform.SetParent(Calibration.instance.transform, false);
             Debug.Log("ChunkVisualizer: Container attached to Calibration - visualization will follow calibration transform");
         }
         else
         {
-            trajectoryContainer.transform.SetParent(this.transform);
+            trajectoryContainer.transform.SetParent(this.transform, false);
             Debug.LogWarning("ChunkVisualizer: Calibration instance not found! Visualization will NOT be calibrated.");
         }
     }
@@ -146,7 +155,7 @@ public class ChunkVisualizer : MonoBehaviour
         server = new UdpClient(port);
         IPEndPoint remoteEndPoint = new IPEndPoint(IPAddress.Any, 0);
         
-        while (true)
+        while (!stopping)
         {
             try
             {
@@ -156,16 +165,14 @@ public class ChunkVisualizer : MonoBehaviour
                 {
                     using (BsonReader reader = new BsonReader(ms))
                     {
-                        currentTrajectoryData = serializer.Deserialize<TrajectoryData>(reader);
+                        Interlocked.Exchange(ref pending, serializer.Deserialize<TrajectoryData>(reader));
                     }
                 }
                 
-                // 使用主线程调度器在主线程更新可视化
-                UnityMainThreadDispatcher.Instance().Enqueue(() => UpdateTrajectoryVisualization());
             }
             catch (Exception e)
             {
-                Debug.LogWarning($"ChunkVisualizer: Error receiving trajectory - {e.Message}");
+                if (!stopping) Debug.LogWarning($"ChunkVisualizer: Error receiving trajectory - {e.Message}");
             }
         }
     }
@@ -175,18 +182,27 @@ public class ChunkVisualizer : MonoBehaviour
     {
         if (currentTrajectoryData == null || currentTrajectoryData.points == null) return;
         
-        // 清除旧的可视化
-        ClearVisualization();
-        
         // 提取位置和旋转
         List<Vector3> positions = ExtractPositions(currentTrajectoryData.points);
         List<Quaternion> rotations = ExtractRotations(currentTrajectoryData.points);
         List<float> gripperWidths = ExtractGripperWidths(currentTrajectoryData.points);
+        // The host repeats plans every physics tick, including while paused.
+        if (Rizon4Scene.Active != null && renderedScene == Rizon4Scene.Active &&
+            positions.Count == cachedPositions.Count)
+        {
+            bool same = true;
+            for (int i = 0; i < positions.Count; i++)
+                if (!positions[i].Equals(cachedPositions[i]) || !rotations[i].Equals(cachedRotations[i])
+                    || gripperWidths[i] != cachedGripperWidths[i]) { same = false; break; }
+            if (same) return;
+        }
+        renderedScene = Rizon4Scene.Active;
+        ClearVisualization();
 
         // 创建新的可视化
         CreateTrajectoryPoints(positions);
         CreateConnectionLines(positions);
-        CreateCoordinateAxes(positions, rotations);
+        if (renderedScene == null) CreateCoordinateAxes(positions, rotations);
         CacheTrajectoryPoses(positions, rotations, gripperWidths);
         NotifyTrajectoryUpdated();
         UpdateSampledPointGhosts();
@@ -356,7 +372,7 @@ public class ChunkVisualizer : MonoBehaviour
         
         // 使用 localPosition 和 localRotation，使线段相对于父对象（Calibration）
         line.transform.localPosition = center;
-        line.transform.localRotation = Quaternion.LookRotation(direction);
+        line.transform.localRotation = direction.sqrMagnitude > 1e-12f ? Quaternion.LookRotation(direction) : Quaternion.identity;
         line.transform.Rotate(90, 0, 0);
         
         // 应用厚度系数
@@ -467,12 +483,24 @@ public class ChunkVisualizer : MonoBehaviour
     void SetGhostPose(GameObject ghost, int index)
     {
         ghost.transform.localPosition = cachedPositions[index];
-        ghost.transform.localRotation = cachedRotations[index] * Quaternion.Euler(ghostRotationOffsetEuler);
+        ghost.transform.localRotation = Rizon4Scene.Active != null ? cachedRotations[index]
+            : cachedRotations[index] * Quaternion.Euler(ghostRotationOffsetEuler);
     }
 
     List<int> BuildSampledGhostIndices()
     {
         List<int> indices = new List<int>();
+        if (Rizon4Scene.Active != null)
+        {
+            // Show one full-size grasp target, plus the selected point during a drag.
+            for (int i = 1; i < cachedGripperWidths.Count; i++)
+                if (cachedGripperWidths[i-1] > .04f && cachedGripperWidths[i] <= .04f)
+                {
+                    indices.Add(i-1);
+                    break;
+                }
+            return indices;
+        }
         int stride = Mathf.Max(1, ghostSampleStride);
 
         for (int index = stride - 1; index < cachedPositions.Count; index += stride)
@@ -500,11 +528,21 @@ public class ChunkVisualizer : MonoBehaviour
 
     bool EnsureGhost(ref GameObject ghost, string name)
     {
+        if (ghost != null && (ghost.transform.Find("leftfinger") != null) != (Rizon4Scene.Active != null))
+        {
+            Destroy(ghost);
+            ghost = null;
+        }
         if (ghost != null)
         {
             return true;
         }
 
+        if (Rizon4Scene.Active != null)
+        {
+            ghost = Rizon4Scene.Active.CreateGhost(trajectoryContainer.transform, name);
+            return true;
+        }
         GameObject prefab = GetGhostGripperPrefab();
         if (prefab == null)
         {
@@ -530,7 +568,10 @@ public class ChunkVisualizer : MonoBehaviour
             sampledPointGhosts.Add(newGhost);
         }
 
-        return sampledPointGhosts[listIndex] != null;
+        var current = sampledPointGhosts[listIndex];
+        bool ok = EnsureGhost(ref current, $"GhostGripper_Sampled_{listIndex}");
+        sampledPointGhosts[listIndex] = current;
+        return ok;
     }
 
     void UpdateGhostGripperJawWidth()
@@ -549,6 +590,11 @@ public class ChunkVisualizer : MonoBehaviour
             return;
         }
 
+        if (Rizon4Scene.Active != null && ghost.transform.Find("leftfinger") != null)
+        {
+            Rizon4Scene.SetWidth(ghost.transform, width);
+            return;
+        }
         GripperJawController jawController = ghost.GetComponentInChildren<GripperJawController>();
         if (jawController != null)
         {
@@ -788,14 +834,12 @@ public class ChunkVisualizer : MonoBehaviour
     
     void OnDestroy()
     {
-        if (receiveThread != null && receiveThread.IsAlive)
-        {
-            receiveThread.Abort();
-        }
+        stopping = true;
         if (server != null)
         {
             server.Close();
         }
+        if (receiveThread != null && receiveThread.IsAlive) receiveThread.Join(500);
         
         if (trajectoryContainer != null)
         {

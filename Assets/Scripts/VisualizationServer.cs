@@ -373,7 +373,7 @@ public class VisualizationServer : MonoBehaviour
 
     void UpdateRobotGhost()
     {
-        if (!showRobotTcpGhost)
+        if (!showRobotTcpGhost || Rizon4Scene.Active != null)
         {
             if (robotGhostInstance != null)
             {

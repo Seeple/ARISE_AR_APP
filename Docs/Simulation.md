@@ -4,7 +4,15 @@
 
 [主机调研与实验设计](https://github.com/Seeple/ARISE/blob/simulation/docs/simulation/pure-simulation-host.md) · [Quest 工程交接与协议](../AGENTS.md) · [现有夹爪模型](AG16095_Gripper.md)
 
-> **当前进度**　`simulation` 分支已加入接收位姿并生成三维几何的代码，沿用原有轨迹和手势组件。当前代码用球和圆柱表示机械臂。可抓取物体、真实机械臂外观和主机确认流程仍待接入。尚未用这版源码完成 Unity 构建、Quest 佩戴验证或端到端抓取。已有的 [0.1.9 APK](APK_Releases.md) 早于这次仿真改动。
+## Rizon 4 验证版
+
+房间视角用来检查尺度和摆放，近景用来判断夹爪能否包住方块。两张图取同一时刻。原始脚本在第 20 点沿世界 X 偏移 8 cm，暂停后把该点拖回方块，主机再执行修订段。浏览器鼠标实验里，方块从桌面升高约 16 cm。物理来自 robosuite Lift，RoboCasa 厨房仅在工作站离线渲染。[实验和局限](https://github.com/Seeple/ARISE/blob/simulation/docs/simulation/rizon4-lift.md)
+
+[Editor 预览](../Assets/Editor/Rizon4Preview.cs) 与实时路径共用 [Rizon4Scene](../Assets/Scripts/Rizon4Scene.cs) 和模型。预览搭建简化房间，并单独标出轨迹和目标。实时路径仍用 ChunkVisualizer 的碰撞体和选点，保留校准根节点。无真实头显时可以验证几何关系。双眼舒适度、遮挡、刷新率与手势仍需设备实测。C# 已静态编译，本轮 Editor 受许可证阻塞。早期 APK 未包含这些改动。
+
+模型从 [Menagerie Rizon 4](https://github.com/google-deepmind/mujoco_menagerie/tree/fb36886b3023db08c198264e1e9956ab202c3e3b/flexiv_rizon4) 和 [robosuite 1.5.2](https://github.com/ARISE-Initiative/robosuite/tree/v1.5.2) 的 PandaGripper 转换。主机将刚体局部视觉变换烘焙为顶点和索引，客户端重算法线并赋色。分发时携带 [Rizon 许可](../Rizon4-LICENSE.txt) 和 [夹爪许可](../robosuite-LICENSE.txt)。此夹爪与实验室 AG-160-95 的几何和控制不同。
+
+以下是交互目标和初版设计，当前实现范围以上文为准。
 
 ## 看一个抓取例子
 
