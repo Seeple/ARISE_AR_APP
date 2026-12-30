@@ -1,60 +1,72 @@
-# ARISE pure simulation viewer
+# 在 Quest 里修正机械臂的下一步
 
-The `simulation` branch can render a robot state produced without a physical
-robot. The host sends a JSON snapshot to UDP port `10007`.
+**ARISE 纯仿真交互设计 · 2026-12-30**　希望体验者只需要工作站和 Quest，就能绕着一张虚拟桌子观察策略，赶在抓错之前改掉未来动作。房间可以作为透视背景，机械臂、桌面和任务物体全部由仿真提供。
 
-The `Teleoperation` scene has `SimulationRobotRenderer` mounted on its `Main`
-object. It creates a lightweight arm from spheres and cylinders, parents it to
-the existing `Calibration` transform, and updates it on Unity's main thread.
-The existing `ActionChunkVisualizer` continues to receive ARISE BSON
-`TrajectoryData` on UDP port `10006`. `VRController` continues to send drag
-events to the host's `/unity` endpoint.
+[主机调研与实验设计](https://github.com/Seeple/ARISE/blob/simulation/docs/simulation/pure-simulation-host.md) · [Quest 工程交接与协议](../AGENTS.md) · [现有夹爪模型](AG16095_Gripper.md)
 
-## Host command
+> **当前进度**　`simulation` 分支已加入接收位姿并生成三维几何的代码，沿用原有轨迹和手势组件。当前代码用球和圆柱表示机械臂。可抓取物体、真实机械臂外观和主机确认流程仍待接入。尚未用这版源码完成 Unity 构建、Quest 佩戴验证或端到端抓取。已有的 [0.1.9 APK](APK_Releases.md) 早于这次仿真改动。
 
-From the ARISE repository, install the simulation and VR extras and start the
-host with the Quest IP as the UDP destination.
+## 看一个抓取例子
 
-```powershell
-python -m pip install -e ".[simulation,vr]"
-$env:PYTHONPATH = "src"
-python -m arise.simulation.demo --engine mujoco --port 8010 --vr-ip <QUEST_IP>
-```
+机械臂正在靠近一个方块。从正面看，夹爪似乎能抓住它。操作者向侧面探头，发现**未来闭合时两指会落在方块后方**，于是暂停，拖动那个时间点，再从侧面检查一次。这个例子能同时验证立体感、错误发现时机和编辑是否有效。
 
-For a protocol-only run on a machine without MuJoCo, use
-`--engine kinematic --no-server`. The HTTP event endpoint is on the host at
-`http://<HOST_IP>:8010/events`, and the Unity message endpoint is
-`http://<HOST_IP>:8010/unity`.
+| 阶段 | 期望看到的画面 | 人能做什么 |
+| --- | --- | --- |
+| 自主执行 | 实体外观的虚拟机械臂随仿真运动，当前夹爪旁延伸出预测的末端路径，几个半透明夹爪标出未来开合 | 侧身看深度，切换轨迹或夹爪显示 |
+| 请求暂停 | 显示等待主机确认。确认后标出实际停住的位置和当前计划中的锚点 | 仍能转头看，已执行的点锁定 |
+| 拖动修正 | 被选点突出显示，未来路径随草稿变化。桌面、当前夹爪和物体保持静止 | 捏合一个未来点并移动或转动，可连续修改多处，也可调整开合 |
+| 确认执行 | 显示主机接受的修订，再跟随仿真的实际运动。物体可能被抓起、滑落或留在原地 | 确认一次，观察结果。完成后查看新预测 |
+| 网络中断 | 明确标记画面已过期，暂时锁定提交 | 等待重新同步场景、任务和计划，避免把上一局的拖动交给新一局 |
 
-## Packet shape
+**松开手指只结束这一次拖动。** 操作者可能还要再改一个点。结束整轮干预需要独立的确认动作。界面应区分“我手下的预览”“主机收到的草稿”和“机器人已经执行”，让网络延迟或拒绝请求可见。
 
-The renderer consumes the following fields. Link quaternions use Unity's
-`x,y,z,w` order.
+## 为什么选择头显本地三维渲染
 
-```json
-{
-  "type": "simulation_state",
-  "seq": 12,
-  "links": [
-    {"name": "base", "position": [0, 0, 0], "quaternion": [0, 0, 0, 1]},
-    {"name": "tool", "position": [0.3, 0, 0.28], "quaternion": [0, 0, 0, 1]}
-  ],
-  "tcp": {
-    "position": [0.3, 0, 0.28],
-    "quaternion": [0, 0, 0, 1],
-    "gripper_width": 0.04
-  }
-}
-```
+[对 RoboICON 的源码调研](https://github.com/Seeple/ARISE/blob/simulation/docs/simulation/roboicon-vr-rendering.md) 展示了一种有用的分工。把模型和材质交给头显一次，再持续更新机器人各段和物体的位置与朝向。RoboICON 用 Three.js / WebXR，ARISE 已在 Unity 中有捏合、轨迹点、校准和放大地图，所以保留 Unity 作为客户端。
 
-The current renderer keeps the latest packet only. `scene_id`,
-`scene_generation`, `episode_id`, and `seq` are included by the host so a
-future version can reject stale packets during scene changes or reconnects.
+| 可选方案 | 操作者改变视角时会怎样 | 对这个项目的判断 |
+| --- | --- | --- |
+| 工作站传一张相机图 | 头部移动时仍看到同一相机投影 | 适合查看策略看到了什么，可作为辅助窗口，不能单独支撑空间拖动 |
+| 工作站渲染双眼再串流 | 能有立体感，需要及时传回头部姿态并完成双眼渲染、编码和解码 | 可用于高画质对照。要额外测量运动延迟、丢帧和手指对齐 |
+| **Quest 本地双目渲染** | 两眼视点略有差异，探头时前后物体的遮挡也随之变化。机械臂短暂停住时仍能环视 | **首选**。复用 [OVRCameraRig 所在场景](../Assets/Scenes/Teleoperation.unity) 和三维交互逻辑，代价是自己维护模型、材质和位姿一致性 |
 
-## Unity build check
+工作站用 **MuJoCo + robosuite** 算机械臂与物体怎样运动，模型从仿真相机获得观测。Quest 以佩戴者的视角画出同一个世界。改善头显观感首先需要合适的机械臂网格、光照、接触阴影和遮挡。将来迁移到 ManiSkill 或 Isaac Sim 时，只要工作站继续提供同样的几何绑定、位姿和计划信息，这部分交互可以保留。
 
-Open the project with Unity `2022.3.34f1c1`, select
-`Assets/Scenes/Teleoperation.unity`, and build the normal Quest target. The
-renderer does not require a robot SDK or a physical robot. It uses the same
-calibration root as the existing teleoperation scene.
+## 如何让人看得清，也改得准
 
+### 真实尺寸的当前场景
+
+建议首个场景用 Panda、配套双指夹爪、桌子和一个方块，对应主机的 Lift 任务。机器人每个连杆都绑定到明确的网格和局部原点，方块单独接收位姿。当前机械臂和物体按米制原尺寸绘制。优先用哑光材质、可辨认的桌面边缘和柔和的阴影，让人看清夹爪离桌面还有多高。避免抖动、镜像或连杆脱节比增加细节更重要。
+
+### 看得出意图的未来轨迹
+
+现有界面已经有三维轨迹点、连线、坐标轴和未来夹爪（ghost）。建议普通点保持轻量，选中点突出显示位置、朝向和开口。靠近抓取时可预览原尺寸夹爪，其他点只显示稀疏的缩小标记，避免遮住方块。深度测试优先保留遮挡，确需提示被挡住的点时增加轮廓或虚线，避免误以为点在物体前方。
+
+![现有 AG-160-95 软指夹爪的外观参考](Images/AG16095SoftGripper-half.png)
+
+*图中是已有的 [AG-160-95 显示模型](AG16095_Gripper.md)。目前轨迹标记按 0.25 倍显示，中心仍对准 TCP。它没有碰撞体，也不代表 Panda 的夹爪尺寸。采用 Panda 时应同时更换当前夹爪和预测夹爪的几何。*
+
+**预测点代表策略想去的位置。** 即使预测夹爪包住方块，也不能据此认定抓取成功。若以后加上物理预演，用单独的显示样式区分预测目标、预演结果和本局已经发生的运动，并允许关闭预演做对照实验。
+
+### 同一张桌子上的两种编辑方式
+
+- **直接编辑**　伸手接近路径点，悬停高亮后捏合，拖动位置或旋转。适合改一眼就能看出的偏差。
+- **放大地图**　相邻轨迹点太密时，在放大副本上选择和拖动。地图中的位移要除去放大倍数并还原方向，最终回到原场景的同一索引。例如两倍放大时在地图上移 4 cm，主机应收到相应方向的 2 cm。
+- **摆放与校准**　移动整张虚拟桌子属于显示设置。桌面、方块、机械臂和轨迹应一起移动，主机的物理状态和记录的动作保持不变。即使没有真实机械臂，也能通过虚拟基座和桌面基准完成摆放。
+
+## 怎样判断这个版本真的可用
+
+以下是计划进行的验收，依次保留主机日志、两端版本、头显观察和必要的录屏。单目视频可以辅助核对时序，立体感要在头显里判断。
+
+| 检查 | 通过条件 |
+| --- | --- |
+| 立体与尺度 | 暂停后左右探头、从斜上方看。近处夹爪和远处方块的相对位置随视角变化，两眼都能看到路径、夹爪和阴影，场景不会跟头移动 |
+| 坐标一致 | 把一个已知未来点设置成当前 TCP 的位置与朝向，两个基准重合。改变房间内的摆放后仍重合。向上拖动只增加仿真高度 |
+| 编辑可追溯 | 主机暂停期间物体不动。分别在原场景和放大地图修正同一个点，所得主机草稿一致。连续修改两处后，确认只启动一次执行 |
+| 实际结果 | 分别演示一次抓起和一次抓空。方块是否运动与主机物理记录相符，松手后的滑落也能看到 |
+| 性能与失联 | 记录头显帧时间、拖动到草稿回显的中位数与第 95 百分位、丢包和重连。断网后不能继续提交陈旧计划，恢复后没有双臂重影或旧轨迹 |
+| 研究对照 | 隐藏未来轨迹后仍能看到同一场景、执行接管。比较同等人工时间下的干预时机、误选次数、编辑耗时和后训练成功率 |
+
+第一阶段先完成单人单场景。多机监督时，建议每次只让一局占据可编辑空间，以任务标识和等待时长提示其他请求。切换时必须撤销旧选择、校验新场景和计划，再允许操作。更换物理引擎本身解决不了跨局误操作。
+
+启动方式、现有端口、数据示例和故障定位见 [Quest 工程交接](../AGENTS.md)。
